@@ -47,6 +47,28 @@ final class Burbuja {
         if let p = NSScreen.main?.visibleFrame {
             ventana.setFrameOrigin(NSPoint(x: p.minX + 40, y: p.minY + 40))
         }
+        NotificationCenter.default.addObserver(forName: NSWindow.didChangeScreenNotification,
+                                               object: ventana, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                if let id = Burbuja.compartida.pantallaID { Grabador.compartido.burbujaCambioDePantalla(id) }
+            }
+        }
+    }
+
+    /// Pantalla en la que está ahora la burbuja.
+    var pantallaID: CGDirectDisplayID? { ventana.screen?.numeroDePantalla }
+
+    /// Lleva la burbuja a otra pantalla, en el mismo sitio relativo (misma esquina).
+    func mover(a id: CGDirectDisplayID) {
+        guard pantallaID != id,
+              let destino = NSScreen.screens.first(where: { $0.numeroDePantalla == id })?.visibleFrame else { return }
+        let origen = (ventana.screen ?? NSScreen.main)?.visibleFrame ?? destino
+        let f = ventana.frame
+        let rx = origen.width > f.width ? (f.minX - origen.minX) / (origen.width - f.width) : 0
+        let ry = origen.height > f.height ? (f.minY - origen.minY) / (origen.height - f.height) : 0
+        let x = destino.minX + min(max(rx, 0), 1) * max(destino.width - f.width, 0)
+        let y = destino.minY + min(max(ry, 0), 1) * max(destino.height - f.height, 0)
+        ventana.setFrameOrigin(NSPoint(x: x, y: y))
     }
 
     func mostrar(tamano: CGFloat) {
@@ -92,6 +114,12 @@ final class Burbuja {
     }
 }
 
+extension NSScreen {
+    var numeroDePantalla: CGDirectDisplayID? {
+        (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map { CGDirectDisplayID($0.uint32Value) }
+    }
+}
+
 // MARK: - Grabador (ScreenCaptureKit)
 
 @MainActor
@@ -108,7 +136,14 @@ final class Grabador: NSObject, ObservableObject {
     @Published var conMicro = true
     @Published var conSonidoMac = false
     @Published var pantallas: [SCDisplay] = []
-    @Published var pantallaID: CGDirectDisplayID = CGMainDisplayID()
+    @Published var pantallaID: CGDirectDisplayID = CGMainDisplayID() {
+        didSet {
+            guard pantallaID != oldValue else { return }
+            if conCamara { Burbuja.compartida.mover(a: pantallaID) }
+            if grabando { cambiarPantallaGrabando() }
+            moverPildora()
+        }
+    }
     @Published var grabaciones: [URL] = []
 
     private var stream: SCStream?
@@ -138,10 +173,48 @@ final class Grabador: NSObject, ObservableObject {
     func preparar() {
         cargarGrabaciones()
         actualizarBurbuja()
+        cargarPantallas()
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { Grabador.compartido.cargarPantallas() }
+        }
+    }
+
+    func cargarPantallas() {
         Task {
-            if let c = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) {
-                pantallas = c.displays
+            guard let c = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else { return }
+            pantallas = c.displays
+            if !c.displays.contains(where: { $0.displayID == pantallaID }) {
+                pantallaID = Burbuja.compartida.pantallaID ?? CGMainDisplayID()
             }
+        }
+    }
+
+    /// La burbuja se ha arrastrado a otra pantalla: se graba esa.
+    func burbujaCambioDePantalla(_ id: CGDirectDisplayID) {
+        guard conCamara else { return }
+        pantallaID = id
+    }
+
+    /// Construye el filtro: toda la pantalla menos las ventanas de Burbuja, salvo la burbuja de cámara.
+    private func filtro(para id: CGDirectDisplayID) async throws -> SCContentFilter {
+        let contenido = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let pantalla = contenido.displays.first(where: { $0.displayID == id }) ?? contenido.displays.first else {
+            throw NSError(domain: "Burbuja", code: 1, userInfo: [NSLocalizedDescriptionKey: "No se encontró la pantalla."])
+        }
+        let propia = contenido.applications.filter { $0.bundleIdentifier == Bundle.main.bundleIdentifier }
+        let numeroBurbuja = CGWindowID(Burbuja.compartida.ventana.windowNumber)
+        let excepto = conCamara ? contenido.windows.filter { $0.windowID == numeroBurbuja } : []
+        return SCContentFilter(display: pantalla, excludingApplications: propia, exceptingWindows: excepto)
+    }
+
+    /// Cambia la pantalla grabada sin cortar el vídeo (la imagen se ajusta al tamaño del vídeo).
+    private func cambiarPantallaGrabando() {
+        guard let s = stream else { return }
+        let id = pantallaID
+        Task {
+            do { try await s.updateContentFilter(try await filtro(para: id)) }
+            catch { avisar("No se pudo cambiar de pantalla", error.localizedDescription) }
         }
     }
 
@@ -219,21 +292,16 @@ final class Grabador: NSObject, ObservableObject {
     }
 
     private func arrancar() async throws {
-        let contenido = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let pantalla = contenido.displays.first(where: { $0.displayID == pantallaID }) ?? contenido.displays.first else {
-            throw NSError(domain: "Burbuja", code: 1, userInfo: [NSLocalizedDescriptionKey: "No se encontró la pantalla."])
-        }
-        // Se graba todo menos las ventanas de Burbuja… excepto la burbuja de cámara.
-        let propia = contenido.applications.filter { $0.bundleIdentifier == Bundle.main.bundleIdentifier }
-        let numeroBurbuja = CGWindowID(Burbuja.compartida.ventana.windowNumber)
-        let excepto = conCamara ? contenido.windows.filter { $0.windowID == numeroBurbuja } : []
-        let filtro = SCContentFilter(display: pantalla, excludingApplications: propia, exceptingWindows: excepto)
+        // Si la burbuja está en otra pantalla, se graba esa.
+        if conCamara, let id = Burbuja.compartida.pantallaID, id != pantallaID { pantallaID = id }
+        let filtro = try await filtro(para: pantallaID)
 
         let cfg = SCStreamConfiguration()
         let escala = CGFloat(filtro.pointPixelScale)
         cfg.width = Int(filtro.contentRect.width * escala)
         cfg.height = Int(filtro.contentRect.height * escala)
         cfg.minimumFrameInterval = CMTime(value: 1, timescale: 30)
+        cfg.preservesAspectRatio = true   // si cambias a una pantalla de otra forma, sin deformarla
         cfg.showsCursor = true
         cfg.capturesAudio = conSonidoMac
         cfg.excludesCurrentProcessAudio = true
@@ -294,10 +362,16 @@ final class Grabador: NSObject, ObservableObject {
     }
 
     private func mostrarPildora() {
-        if let p = NSScreen.main?.visibleFrame {
+        moverPildora()
+        pildora.orderFrontRegardless()
+    }
+
+    /// La pastilla de «Detener» va siempre arriba, en la pantalla que se está grabando.
+    private func moverPildora() {
+        let pantalla = NSScreen.screens.first(where: { $0.numeroDePantalla == pantallaID }) ?? NSScreen.main
+        if let p = pantalla?.visibleFrame {
             pildora.setFrameOrigin(NSPoint(x: p.midX - 130, y: p.maxY - 72))
         }
-        pildora.orderFrontRegardless()
     }
 
     private func ocultarPildora() { pildora.orderOut(nil) }
@@ -382,7 +456,9 @@ struct VistaPrincipal: View {
                         }
                     } footer: {
                         if g.conCamara {
-                            Text("Arrastra la burbuja a la esquina que prefieras antes de empezar.")
+                            Text(g.pantallas.count > 1
+                                 ? "Se graba la pantalla donde está la burbuja: arrástrala a otra (incluso grabando) y la grabación la sigue."
+                                 : "Arrastra la burbuja a la esquina que prefieras antes de empezar.")
                                 .foregroundStyle(.secondary)
                         }
                     }
