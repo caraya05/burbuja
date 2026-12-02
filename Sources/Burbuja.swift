@@ -99,6 +99,8 @@ final class Grabador: NSObject, ObservableObject {
     static let compartido = Grabador()
 
     @Published var grabando = false
+    /// Desde que pulsas «Empezar» hasta que el vídeo queda guardado (incluye la cuenta atrás).
+    @Published var ocupado = false
     @Published var inicio: Date?
     @Published var cuentaAtras: Int?
     @Published var conCamara = true { didSet { actualizarBurbuja() } }
@@ -171,12 +173,23 @@ final class Grabador: NSObject, ObservableObject {
     // MARK: Empezar y detener
 
     func empezar() {
+        guard !ocupado else { return }
+        ocupado = true
         Task {
             // 1. Permiso de grabación de pantalla
             if !CGPreflightScreenCaptureAccess() {
                 CGRequestScreenCaptureAccess()
-                avisar("Falta un permiso",
-                       "Activa Burbuja en Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema.\n\nDespués cierra y vuelve a abrir Burbuja.")
+                let a = NSAlert()
+                a.messageText = "Falta el permiso para grabar la pantalla"
+                a.informativeText = "Activa Burbuja en Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema.\n\nSi ya aparece activada, quítala con «−», vuelve a añadirla y después cierra y abre Burbuja."
+                a.addButton(withTitle: "Abrir Ajustes")
+                a.addButton(withTitle: "Ahora no")
+                NSApp.activate()
+                if a.runModal() == .alertFirstButtonReturn,
+                   let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                    NSWorkspace.shared.open(url)
+                }
+                ocupado = false
                 return
             }
             // 2. Micrófono
@@ -199,6 +212,7 @@ final class Grabador: NSObject, ObservableObject {
             } catch {
                 ocultarPildora()
                 devolverVentanas()
+                ocupado = false
                 avisar("No se pudo empezar a grabar", error.localizedDescription)
             }
         }
@@ -257,6 +271,7 @@ final class Grabador: NSObject, ObservableObject {
     fileprivate func terminado(error: Error?) {
         guard grabando || stream != nil else { return }
         grabando = false
+        ocupado = false
         inicio = nil
         stream = nil
         salida = nil
@@ -386,7 +401,7 @@ struct VistaPrincipal: View {
                 .tint(.red)
                 .controlSize(.extraLarge)
                 .keyboardShortcut(.defaultAction)
-                .disabled(g.grabando)
+                .disabled(g.ocupado)
                 .padding([.horizontal, .bottom], 16)
             }
             .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -432,8 +447,9 @@ struct VistaPrincipal: View {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        MainActor.assumeIsolated { !Grabador.compartido.grabando }
+        MainActor.assumeIsolated { !Grabador.compartido.ocupado }
     }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated { Burbuja.compartida.ocultar() }
     }
