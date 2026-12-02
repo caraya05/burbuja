@@ -4,34 +4,34 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>es</string>
+	<key>CFBundleDisplayName</key>
+	<string>Burbuja</string>
 	<key>CFBundleExecutable</key>
 	<string>Burbuja</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>io.github.caraya05.burbuja</string>
 	<key>CFBundleName</key>
 	<string>Burbuja</string>
-	<key>CFBundleDisplayName</key>
-	<string>Burbuja</string>
-	<key>CFBundleIconFile</key>
-	<string>AppIcon</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.0</string>
+	<string>1.1.0</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
-	<key>LSMinimumSystemVersion</key>
-	<string>26.0</string>
+	<string>2</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.video</string>
-	<key>NSHighResolutionCapable</key>
-	<true/>
+	<key>LSMinimumSystemVersion</key>
+	<string>26.0</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Para mostrar tu cámara en la burbuja mientras grabas la pantalla.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Para grabar tu voz junto con la pantalla.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 caraya05 · Licencia MIT</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Para grabar tu voz junto con la pantalla.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>
