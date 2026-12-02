@@ -22,6 +22,8 @@ final class Burbuja {
     private let sesion = AVCaptureSession()
     private let capa: AVCaptureVideoPreviewLayer
     private var configurada = false
+    private let salidaCamara = AVCaptureMovieFileOutput()
+    private let delegadoCamara = DelegadoCamara()
 
     private init() {
         ventana = PanelFlotante(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200),
@@ -79,6 +81,22 @@ final class Burbuja {
         DispatchQueue.global(qos: .userInitiated).async { if !s.isRunning { s.startRunning() } }
     }
 
+    /// Graba la cámara en un archivo aparte (para ponerla encima del vídeo pulido).
+    func empezarAGrabarCamara(en url: URL) -> Bool {
+        guard sesion.isRunning, !salidaCamara.isRecording, salidaCamara.connection(with: .video) != nil else { return false }
+        delegadoCamara.reiniciar()
+        salidaCamara.startRecording(to: url, recordingDelegate: delegadoCamara)
+        return true
+    }
+
+    /// Momento en que empezó a grabar la cámara.
+    var inicioCamara: Double? { delegadoCamara.inicio }
+
+    func detenerCamara() async -> URL? {
+        let s = salidaCamara
+        return await delegadoCamara.esperar { s.stopRecording() }
+    }
+
     func ocultar() {
         ventana.orderOut(nil)
         let s = sesion
@@ -106,7 +124,15 @@ final class Burbuja {
            sesion.canAddInput(entrada) {
             sesion.addInput(entrada)
         }
+        if sesion.canAddOutput(salidaCamara) { sesion.addOutput(salidaCamara) }
         sesion.commitConfiguration()
+        // H.264: la cámara aparte ocupa mucho menos.
+        if let c = salidaCamara.connection(with: .video) {
+            salidaCamara.setOutputSettings([
+                AVVideoCodecKey: AVVideoCodecType.h264,
+                AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 4_000_000],
+            ], for: c)
+        }
         if let c = capa.connection, c.isVideoMirroringSupported {
             c.automaticallyAdjustsVideoMirroring = false
             c.isVideoMirrored = true   // como un espejo, más natural
@@ -145,6 +171,19 @@ final class Grabador: NSObject, ObservableObject {
         }
     }
     @Published var grabaciones: [URL] = []
+    /// Pulir el vídeo al terminar: zoom en los clics, cursor suave, efecto de clic, marco con fondo.
+    @Published var pulir = UserDefaults.standard.object(forKey: "pulir") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(pulir, forKey: "pulir") }
+    }
+    @Published var fondo = Fondo(rawValue: UserDefaults.standard.integer(forKey: "fondo")) ?? .atardecer {
+        didSet { UserDefaults.standard.set(fondo.rawValue, forKey: "fondo") }
+    }
+    /// De 0 a 1 mientras se prepara el vídeo pulido.
+    @Published var progresoPulido: Double?
+
+    let registrador = Registrador()
+    private var puliendoEsta = false
+    private var camaraEsta: URL?
 
     private var stream: SCStream?
     private var salida: SCRecordingOutput?
@@ -169,6 +208,13 @@ final class Grabador: NSObject, ObservableObject {
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
         return u
     }()
+
+    /// Aquí se guardan las grabaciones sin pulir (por si acaso).
+    var carpetaOriginales: URL {
+        let u = carpeta.appendingPathComponent("Originales", isDirectory: true)
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }
 
     func preparar() {
         cargarGrabaciones()
@@ -204,7 +250,7 @@ final class Grabador: NSObject, ObservableObject {
         }
         let propia = contenido.applications.filter { $0.bundleIdentifier == Bundle.main.bundleIdentifier }
         let numeroBurbuja = CGWindowID(Burbuja.compartida.ventana.windowNumber)
-        let excepto = conCamara ? contenido.windows.filter { $0.windowID == numeroBurbuja } : []
+        let excepto = conCamara && !puliendoEsta ? contenido.windows.filter { $0.windowID == numeroBurbuja } : []
         return SCContentFilter(display: pantalla, excludingApplications: propia, exceptingWindows: excepto)
     }
 
@@ -294,6 +340,7 @@ final class Grabador: NSObject, ObservableObject {
     private func arrancar() async throws {
         // Si la burbuja está en otra pantalla, se graba esa.
         if conCamara, let id = Burbuja.compartida.pantallaID, id != pantallaID { pantallaID = id }
+        puliendoEsta = pulir
         let filtro = try await filtro(para: pantallaID)
 
         let cfg = SCStreamConfiguration()
@@ -302,7 +349,7 @@ final class Grabador: NSObject, ObservableObject {
         cfg.height = Int(filtro.contentRect.height * escala)
         cfg.minimumFrameInterval = CMTime(value: 1, timescale: 30)
         cfg.preservesAspectRatio = true   // si cambias a una pantalla de otra forma, sin deformarla
-        cfg.showsCursor = true
+        cfg.showsCursor = !puliendoEsta   // al pulir, el cursor lo dibuja Burbuja (más grande y suave)
         cfg.capturesAudio = conSonidoMac
         cfg.excludesCurrentProcessAudio = true
         cfg.captureMicrophone = conMicro
@@ -310,7 +357,7 @@ final class Grabador: NSObject, ObservableObject {
 
         let fecha = Date().formatted(.dateTime.year().month(.twoDigits).day(.twoDigits).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).second(.twoDigits))
             .replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: ".")
-        let destino = urlLibre(carpeta.appendingPathComponent("Grabación \(fecha).mp4"))
+        let destino = urlLibre((puliendoEsta ? carpetaOriginales : carpeta).appendingPathComponent("Grabación \(fecha).mp4"))
 
         let rc = SCRecordingOutputConfiguration()
         rc.outputURL = destino
@@ -320,7 +367,26 @@ final class Grabador: NSObject, ObservableObject {
         let s = SCStream(filter: filtro, configuration: cfg, delegate: self)
         let out = SCRecordingOutput(configuration: rc, delegate: self)
         try s.addRecordingOutput(out)
-        try await s.startCapture()
+
+        camaraEsta = nil
+        if puliendoEsta {
+            registrador.empezar(conBurbuja: conCamara)
+            if conCamara {
+                let u = destino.deletingPathExtension().appendingPathExtension("camara.mov")
+                try? FileManager.default.removeItem(at: u)
+                if Burbuja.compartida.empezarAGrabarCamara(en: u) { camaraEsta = u }
+            }
+        }
+        do {
+            try await s.startCapture()
+        } catch {
+            if puliendoEsta {
+                _ = registrador.terminar(inicioCamara: nil)
+                if camaraEsta != nil { _ = await Burbuja.compartida.detenerCamara() }
+            }
+            throw error
+        }
+        registrador.marcarInicio(forzar: false)
 
         stream = s
         salida = out
@@ -339,20 +405,65 @@ final class Grabador: NSObject, ObservableObject {
     fileprivate func terminado(error: Error?) {
         guard grabando || stream != nil else { return }
         grabando = false
-        ocupado = false
         inicio = nil
         stream = nil
         salida = nil
         ocultarPildora()
         devolverVentanas()
-        cargarGrabaciones()
-        if let error {
-            avisar("La grabación se detuvo", error.localizedDescription)
-        } else if let archivo {
-            NSSound(named: "Glass")?.play()
-            mostrarEnFinder([archivo])
-        }
+        let original = archivo
         archivo = nil
+
+        guard puliendoEsta else {
+            ocupado = false
+            cargarGrabaciones()
+            if let error {
+                avisar("La grabación se detuvo", error.localizedDescription)
+            } else if let original {
+                NSSound(named: "Glass")?.play()
+                mostrarEnFinder([original])
+            }
+            return
+        }
+
+        // Pulido: se sigue «ocupado» hasta que el vídeo final esté listo.
+        progresoPulido = 0
+        Task {
+            let inicioCam = Burbuja.compartida.inicioCamara
+            let registro = registrador.terminar(inicioCamara: inicioCam)
+            let cam = camaraEsta != nil ? await Burbuja.compartida.detenerCamara() : nil
+            guard let original, FileManager.default.fileExists(atPath: original.path) else {
+                progresoPulido = nil
+                ocupado = false
+                avisar("La grabación se detuvo", error?.localizedDescription ?? "No se guardó el vídeo.")
+                return
+            }
+            if let datos = try? JSONEncoder().encode(registro) {
+                try? datos.write(to: original.deletingPathExtension().appendingPathExtension("json"))
+            }
+            let destino = urlLibre(carpeta.appendingPathComponent(original.lastPathComponent))
+            let pulidor = Pulidor(pantalla: original, camara: cam, registro: registro,
+                                  fondo: fondo, cursor: ImagenCursor.flecha())
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try await pulidor.pulir(a: destino) { p in
+                        Task { @MainActor in Grabador.compartido.progresoPulido = p }
+                    }
+                }.value
+                progresoPulido = nil
+                ocupado = false
+                cargarGrabaciones()
+                NSSound(named: "Glass")?.play()
+                mostrarEnFinder([destino])
+            } catch {
+                progresoPulido = nil
+                ocupado = false
+                try? FileManager.default.removeItem(at: destino)
+                cargarGrabaciones()
+                avisar("No se pudo pulir el vídeo",
+                       "La grabación original está guardada en Películas › Burbuja › Originales.\n\n\(error.localizedDescription)")
+                mostrarEnFinder([original])
+            }
+        }
     }
 
     private func devolverVentanas() {
@@ -383,6 +494,9 @@ extension Grabador: SCStreamDelegate, SCRecordingOutputDelegate {
     }
     nonisolated func recordingOutput(_ recordingOutput: SCRecordingOutput, didFailWithError error: Error) {
         Task { @MainActor in Grabador.compartido.terminado(error: error) }
+    }
+    nonisolated func recordingOutputDidStartRecording(_ recordingOutput: SCRecordingOutput) {
+        Task { @MainActor in Grabador.compartido.registrador.marcarInicio(forzar: true) }
     }
     nonisolated func recordingOutputDidFinishRecording(_ recordingOutput: SCRecordingOutput) {
         Task { @MainActor in Grabador.compartido.terminado(error: nil) }
@@ -462,10 +576,23 @@ struct VistaPrincipal: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
+                    Section {
+                        Toggle(isOn: $g.pulir) { Label("Pulir el vídeo al terminar", systemImage: "wand.and.stars") }
+                        if g.pulir {
+                            Picker("Fondo", selection: $g.fondo) {
+                                ForEach(Fondo.allCases) { f in Text(f.nombre).tag(f) }
+                            }
+                        }
+                    } footer: {
+                        Text(g.pulir
+                             ? "Zoom donde haces clic, cursor más grande y suave, un círculo en cada clic y la pantalla en un marco. El original se guarda en Películas › Burbuja › Originales."
+                             : "El vídeo se guarda tal cual se grabó.")
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .formStyle(.grouped)
                 .scrollContentBackground(.hidden)
-                .frame(height: g.conCamara ? 250 : 200)
+                .frame(height: (g.conCamara ? 250 : 200) + (g.pulir ? 175 : 115))
 
                 Button { g.empezar() } label: {
                     Label("Empezar a grabar", systemImage: "record.circle")
@@ -481,6 +608,19 @@ struct VistaPrincipal: View {
                 .padding([.horizontal, .bottom], 16)
             }
             .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+
+            if let p = g.progresoPulido {
+                HStack(spacing: 12) {
+                    Image(systemName: "wand.and.stars").font(.title3).foregroundStyle(.tint)
+                        .symbolEffect(.pulse)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Preparando tu vídeo… \(Int(p * 100)) %").font(.callout.weight(.medium)).monospacedDigit()
+                        ProgressView(value: p)
+                    }
+                }
+                .padding(14)
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -512,7 +652,7 @@ struct VistaPrincipal: View {
             .frame(maxHeight: .infinity)
         }
         .padding(16)
-        .frame(minWidth: 460, minHeight: 560)
+        .frame(minWidth: 460, minHeight: 680)
         .tint(.red)
         .containerBackground(.ultraThinMaterial, for: .window)
         .onAppear { g.preparar() }
@@ -540,7 +680,7 @@ struct BurbujaApp: App {
         Window("Burbuja", id: "principal") {
             VistaPrincipal().environmentObject(g)
         }
-        .defaultSize(width: 480, height: 640)
+        .defaultSize(width: 480, height: 780)
         .windowResizability(.contentMinSize)
 
         MenuBarExtra(isInserted: Binding(get: { g.grabando }, set: { _ in })) {
