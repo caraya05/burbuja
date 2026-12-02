@@ -181,6 +181,22 @@ final class Grabador: NSObject, ObservableObject {
     @Published var subtitulos = UserDefaults.standard.object(forKey: "subtitulos") as? Bool ?? true {
         didSet { UserDefaults.standard.set(subtitulos, forKey: "subtitulos") }
     }
+    @Published var zoomClics = UserDefaults.standard.object(forKey: "zoomClics") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(zoomClics, forKey: "zoomClics") }
+    }
+    @Published var cursorSuave = UserDefaults.standard.object(forKey: "cursorSuave") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(cursorSuave, forKey: "cursorSuave") }
+    }
+    @Published var efectoClic = UserDefaults.standard.object(forKey: "efectoClic") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(efectoClic, forKey: "efectoClic") }
+    }
+    @Published var marco = UserDefaults.standard.object(forKey: "marco") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(marco, forKey: "marco") }
+    }
+    /// ¿Hay algo que hacer al terminar? Si todo está apagado, se guarda tal cual.
+    var algoQuePulir: Bool {
+        pulir && (zoomClics || cursorSuave || efectoClic || marco || (conMicro && (subtitulos || quitarSilencios)))
+    }
     @Published var quitarSilencios = UserDefaults.standard.object(forKey: "quitarSilencios") as? Bool ?? true {
         didSet { UserDefaults.standard.set(quitarSilencios, forKey: "quitarSilencios") }
     }
@@ -380,7 +396,7 @@ final class Grabador: NSObject, ObservableObject {
     private func arrancar() async throws {
         // Si la burbuja está en otra pantalla, se graba esa.
         if conCamara, let id = Burbuja.compartida.pantallaID, id != pantallaID { pantallaID = id }
-        puliendoEsta = pulir
+        puliendoEsta = algoQuePulir
         let filtro = try await filtro(para: pantallaID)
 
         let cfg = SCStreamConfiguration()
@@ -389,7 +405,7 @@ final class Grabador: NSObject, ObservableObject {
         cfg.height = Int(filtro.contentRect.height * escala)
         cfg.minimumFrameInterval = CMTime(value: 1, timescale: 30)
         cfg.preservesAspectRatio = true   // si cambias a una pantalla de otra forma, sin deformarla
-        cfg.showsCursor = !puliendoEsta   // al pulir, el cursor lo dibuja Burbuja (más grande y suave)
+        cfg.showsCursor = !(puliendoEsta && cursorSuave)   // si no, el cursor lo dibuja Burbuja (más grande y suave)
         cfg.capturesAudio = conSonidoMac
         cfg.excludesCurrentProcessAudio = true
         cfg.captureMicrophone = conMicro
@@ -485,6 +501,10 @@ final class Grabador: NSObject, ObservableObject {
                                   fondo: fondo, cursor: ImagenCursor.flecha())
             pulidor.subtitulos = subtitulos && conMicro
             pulidor.quitarSilencios = quitarSilencios && conMicro
+            pulidor.conZoom = zoomClics
+            pulidor.conCursor = cursorSuave
+            pulidor.conClics = efectoClic
+            pulidor.conMarco = marco
             let p = pulidor
             etapaPulido = "Preparando tu vídeo…"
             do {
@@ -594,7 +614,7 @@ struct VistaPrincipal: View {
 
     /// Lo que ocupan los ajustes si caben todos.
     private var alturaAjustes: CGFloat {
-        (g.conCamara ? 250 : 200) + (g.pantallas.count > 1 ? 95 : 0) + (g.pulir ? 270 : 115)
+        (g.conCamara ? 250 : 200) + (g.pantallas.count > 1 ? 95 : 0) + (g.pulir ? 115 + 44 * (6 + (g.marco ? 1 : 0)) : 115)
     }
 
     var body: some View {
@@ -628,8 +648,15 @@ struct VistaPrincipal: View {
                     Section {
                         Toggle(isOn: $g.pulir) { Label("Pulir el vídeo al terminar", systemImage: "wand.and.stars") }
                         if g.pulir {
-                            Picker("Fondo", selection: $g.fondo) {
-                                ForEach(Fondo.allCases) { f in Text(f.nombre).tag(f) }
+                            Toggle(isOn: $g.zoomClics) { Label("Zoom donde haces clic", systemImage: "plus.magnifyingglass") }
+                            Toggle(isOn: $g.cursorSuave) { Label("Cursor grande y suave", systemImage: "cursorarrow.motionlines") }
+                            Toggle(isOn: $g.efectoClic) { Label("Círculo en cada clic", systemImage: "cursorarrow.click") }
+                            Toggle(isOn: $g.marco) { Label("Marco con fondo", systemImage: "rectangle.inset.filled") }
+                            if g.marco {
+                                Picker("Fondo", selection: $g.fondo) {
+                                    ForEach(Fondo.allCases) { f in Text(f.nombre).tag(f) }
+                                }
+                                .padding(.leading, 28)
                             }
                             Toggle(isOn: $g.subtitulos) { Label("Subtítulos automáticos", systemImage: "captions.bubble") }
                                 .disabled(!g.conMicro)
@@ -637,11 +664,12 @@ struct VistaPrincipal: View {
                                 .disabled(!g.conMicro)
                         }
                     } footer: {
-                        Text(!g.pulir
+                        Text(!g.algoQuePulir
                              ? "El vídeo se guarda tal cual se grabó."
-                             : g.conMicro
-                             ? "Zoom donde haces clic, cursor suave, un círculo en cada clic y la pantalla en un marco. Los subtítulos también se guardan en un archivo .srt. Los silencios solo se quitan si no pasa nada en pantalla. El original queda en Películas › Burbuja › Originales."
-                             : "Zoom donde haces clic, cursor suave, un círculo en cada clic y la pantalla en un marco. Activa el micrófono para subtítulos y quitar silencios. El original queda en Películas › Burbuja › Originales.")
+                             : "Activa solo lo que necesites para cada vídeo."
+                               + (g.conMicro ? " Los subtítulos también se guardan en un archivo .srt; los silencios solo se quitan si no pasa nada en pantalla."
+                                             : " Activa el micrófono para usar subtítulos y quitar silencios.")
+                               + " El original queda en Películas › Burbuja › Originales.")
                             .foregroundStyle(.secondary)
                     }
                 }

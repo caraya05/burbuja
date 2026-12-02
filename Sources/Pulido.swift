@@ -372,6 +372,10 @@ struct Pulidor: @unchecked Sendable {
     let cursor: ImagenCursor
     var subtitulos = false
     var quitarSilencios = false
+    var conZoom = true        // acercarse donde haces clic
+    var conCursor = true      // cursor dibujado: más grande y suave
+    var conClics = true       // círculo en cada clic
+    var conMarco = true       // tarjeta con esquinas redondeadas sobre un fondo de color
     var zoom = 1.8
     let fps: Int32 = 30
 
@@ -431,7 +435,7 @@ struct Pulidor: @unchecked Sendable {
 
         // Lienzo: la pantalla en una tarjeta con margen, como máximo 2560 px de ancho.
         let lienzoW = Double(min(Int(W), 2560) & ~1)
-        let margen = (lienzoW * 0.045).rounded()
+        let margen = conMarco ? (lienzoW * 0.045).rounded() : 0
         let tarjetaW = lienzoW - 2 * margen
         let tarjetaH = (tarjetaW / r).rounded()
         let lienzoH = Double(Int(tarjetaH + 2 * margen) & ~1)
@@ -445,16 +449,17 @@ struct Pulidor: @unchecked Sendable {
         degradado.point1 = CGPoint(x: lienzoW, y: 0)
         degradado.color0 = c1
         degradado.color1 = c2
-        let radio = (tarjetaW * 0.014).rounded()
+        let radio = conMarco ? (tarjetaW * 0.014).rounded() : 0
         let sombra = Pulidor.redondo(tarjeta.offsetBy(dx: 0, dy: -lienzoW * 0.006), radio: radio,
                                      color: CIColor(red: 0, green: 0, blue: 0, alpha: 0.45))
             .applyingGaussianBlur(sigma: lienzoW * 0.012)
-        let fondoFijo = sombra.composited(over: degradado.outputImage!).cropped(to: lienzo)
+        let fondoFijo = conMarco ? sombra.composited(over: degradado.outputImage!).cropped(to: lienzo)
+                                 : CIImage(color: .black).cropped(to: lienzo)
         let mascaraTarjeta = Pulidor.redondo(tarjeta, radio: radio, color: .white)
         let anillo = CIImage(cgImage: Pulidor.anillo())
         let flecha = CIImage(cgImage: cursor.imagen)
 
-        let plan = Plan(registro: registro, duracion: duracion, aspecto: r, zoom: zoom)
+        let plan = Plan(registro: registro, duracion: duracion, aspecto: r, zoom: conZoom ? zoom : 1)
         let clics = registro.clics.map { c -> (t: Double, x: Double, y: Double) in
             let v = aVideo(c.x, c.y, c.a, r); return (c.t, v.0, v.1)
         }
@@ -577,7 +582,7 @@ struct Pulidor: @unchecked Sendable {
 
                 // 2. Efecto en cada clic: un círculo que se abre y se desvanece
                 let duracionClic = 0.55
-                for c in clics where t >= c.t && t - c.t < duracionClic {
+                for c in clics where conClics && t >= c.t && t - c.t < duracionClic {
                     let p = (t - c.t) / duracionClic
                     let suave = 1 - pow(1 - p, 3)
                     let d = tarjetaW * 0.032 * z.squareRoot() * (0.55 + 0.75 * suave)
@@ -590,7 +595,7 @@ struct Pulidor: @unchecked Sendable {
 
                 // 3. Cursor dibujado por nosotros: más grande y con el movimiento suavizado
                 let alfa = plan.alfa[i]
-                if alfa > 0.01 {
+                if conCursor && alfa > 0.01 {
                     let k = tarjetaW / registro.anchoPantalla * z * 1.5     // puntos → píxeles
                     let p = enLienzo(plan.mx[i], plan.my[i])
                     let img = flecha

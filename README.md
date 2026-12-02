@@ -22,7 +22,7 @@
 - Graba **tu voz** (micrófono) y, si quieres, el **sonido del Mac**: vídeos, música, llamadas.
 - Cuenta atrás **3-2-1** y una pastilla flotante con el tiempo y el botón **Detener**. La pastilla y la ventana de Burbuja **no salen en el vídeo**; la burbuja sí.
 - También puedes detener desde el icono rojo de la barra de menús.
-- **Pulido automático al terminar** (se puede desactivar), sin editar nada:
+- **Pulido automático al terminar**, sin editar nada. Cada efecto se activa por separado, para usar solo lo que necesite cada vídeo:
   - **Zoom donde haces clic**: se acerca suavemente a esa zona y se aleja cuando dejas de hacer clic.
   - **Cursor más grande y suave**, que se esconde si no lo mueves.
   - **Un círculo en cada clic**, para que se vea qué pulsaste.
