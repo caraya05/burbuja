@@ -23,7 +23,7 @@
 - Cuenta atrás **3-2-1** y una pastilla flotante con el tiempo y el botón **Detener**. La pastilla y la ventana de Burbuja **no salen en el vídeo**; la burbuja sí.
 - También puedes detener desde el icono rojo de la barra de menús.
 - Los vídeos se guardan en **MP4** (compatible con todo) en **Películas › Burbuja**, y se muestran al terminar.
-- Si tienes varias pantallas, eliges cuál grabar.
+- **Varias pantallas**: se graba la pantalla donde está la burbuja. Arrástrala a otra, incluso grabando, y la grabación la sigue; o elige la pantalla en la lista y la burbuja se mueve allí.
 
 Alternativa gratuita y privada a Loom.
 
