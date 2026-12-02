@@ -370,6 +370,8 @@ struct Pulidor: @unchecked Sendable {
     let registro: Registro
     let fondo: Fondo
     let cursor: ImagenCursor
+    var subtitulos = false
+    var quitarSilencios = false
     var zoom = 1.8
     let fps: Int32 = 30
 
@@ -410,8 +412,9 @@ struct Pulidor: @unchecked Sendable {
         ])
     }
 
-    /// Crea el vídeo pulido en `destino`. `progreso` va de 0 a 1.
-    func pulir(a destino: URL, progreso: @escaping @Sendable (Double) -> Void) async throws {
+    /// Crea el vídeo pulido en `destino`. `progreso` recibe la etapa y un valor de 0 a 1.
+    /// Si hay subtítulos, también se guarda un .srt junto al vídeo.
+    func pulir(a destino: URL, progreso: @escaping @Sendable (String, Double) -> Void) async throws {
         let asset = AVURLAsset(url: pantalla)
         guard let pista = try await asset.loadTracks(withMediaType: .video).first else {
             throw NSError(domain: "Burbuja", code: 2, userInfo: [NSLocalizedDescriptionKey: "La grabación no tiene vídeo."])
@@ -456,6 +459,42 @@ struct Pulidor: @unchecked Sendable {
             let v = aVideo(c.x, c.y, c.a, r); return (c.t, v.0, v.1)
         }
         let burbujas = registro.burbuja
+
+        // Silencios y subtítulos (si algo falla aquí, el vídeo se pule igual, sin eso).
+        var mapa = MapaTiempo(duracion: duracion, cortes: [])
+        var subs: [Subtitulo] = []
+        if subtitulos || quitarSilencios {
+            let audio = destino.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).m4a")
+            defer { try? FileManager.default.removeItem(at: audio) }
+            progreso("Escuchando el audio…", 0)
+            if (try? await Voz.exportarAudio(de: asset, a: audio)) == true {
+                if quitarSilencios, let niveles = try? Voz.niveles(de: audio) {
+                    progreso("Buscando silencios…", 0)
+                    let act = (try? Voz.actividad(de: asset, pista: pista, base: base, duracion: duracion)) ?? []
+                    let cortes = Voz.cortes(niveles: niveles, actividad: act, clics: registro.clics.map(\.t), duracion: duracion)
+                    mapa = MapaTiempo(duracion: duracion, cortes: cortes)
+                }
+                if subtitulos {
+                    progreso("Escribiendo subtítulos…", 0)
+                    if let palabras = try? await Voz.transcribir(audio) {
+                        // Al tiempo del vídeo final; lo que cae en un corte, fuera.
+                        let enSalida = palabras.compactMap { w -> Palabra? in
+                            guard let a = mapa.salida((w.ini + w.fin) / 2) else { return nil }
+                            let d = (w.ini + w.fin) / 2 - w.ini
+                            return Palabra(texto: w.texto, ini: a - d, fin: a + (w.fin - w.ini) - d)
+                        }
+                        subs = Voz.subtitulos(enSalida)
+                    }
+                }
+            }
+        }
+        if !subs.isEmpty {
+            try? Voz.srt(subs).write(to: destino.deletingPathExtension().appendingPathExtension("srt"),
+                                     atomically: true, encoding: .utf8)
+        }
+        let tamanoLetra = max((tarjetaH * 0.045).rounded(), 22)
+        var imagenesSubs: [Int: CIImage] = [:]
+        var is_ = 0
 
         // Lectores
         let lectorPantalla = try LectorVideo(asset: asset, pista: pista, base: base)
@@ -505,7 +544,7 @@ struct Pulidor: @unchecked Sendable {
 
         let ctx = CIContext(options: [.cacheIntermediates: false])
         let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
-        let total = Int(ceil(duracion * Double(fps)))
+        let total = Int(ceil(mapa.duracionSalida * Double(fps)))
         var ib = 0
 
         for n in 0..<total {
@@ -514,7 +553,8 @@ struct Pulidor: @unchecked Sendable {
                 if escritor.status == .failed { throw escritor.error ?? NSError(domain: "Burbuja", code: 5) }
                 try await Task.sleep(for: .milliseconds(2))
             }
-            let t = Double(n) / Double(fps)
+            let tSalida = Double(n) / Double(fps)
+            let t = mapa.fuente(tSalida)
             let ok: Bool = autoreleasepool {
                 guard let pb = lectorPantalla.fotograma(en: t) else { return true }
                 let i = plan.i(t)
@@ -591,6 +631,23 @@ struct Pulidor: @unchecked Sendable {
                     }
                 }
 
+                // 6. Subtítulos, abajo y centrados
+                while is_ < subs.count && subs[is_].fin <= tSalida { is_ += 1 }
+                if is_ < subs.count, subs[is_].ini <= tSalida {
+                    let sub = subs[is_]
+                    if imagenesSubs[is_] == nil,
+                       let cg = Voz.imagen(de: sub.texto, tamano: tamanoLetra, anchoMaximo: tarjetaW * 0.72) {
+                        imagenesSubs = [is_: CIImage(cgImage: cg)]   // solo se guarda el actual
+                    }
+                    if let img = imagenesSubs[is_] {
+                        let a = min(1, (tSalida - sub.ini) / 0.12, (sub.fin - tSalida) / 0.12)
+                        let x = (lienzoW - img.extent.width) / 2
+                        let y = tarjeta.minY + tarjetaH * 0.05
+                        imagen = Pulidor.conAlfa(img.transformed(by: CGAffineTransform(translationX: x.rounded(), y: y.rounded())), a)
+                            .composited(over: imagen)
+                    }
+                }
+
                 guard let pool = adaptador.pixelBufferPool else { return false }
                 var salida: CVPixelBuffer?
                 CVPixelBufferPoolCreatePixelBuffer(nil, pool, &salida)
@@ -599,7 +656,7 @@ struct Pulidor: @unchecked Sendable {
                 return adaptador.append(salida, withPresentationTime: CMTime(value: CMTimeValue(n), timescale: fps))
             }
             if !ok { throw escritor.error ?? NSError(domain: "Burbuja", code: 6, userInfo: [NSLocalizedDescriptionKey: "No se pudo escribir el vídeo."]) }
-            if n % 10 == 0 { progreso(Double(n) / Double(total) * 0.95) }
+            if n % 10 == 0 { progreso("Preparando tu vídeo…", Double(n) / Double(total) * 0.97) }
         }
         entrada.markAsFinished()
         await escritor.finishWriting()
@@ -614,15 +671,22 @@ struct Pulidor: @unchecked Sendable {
         }
         for ap in try await asset.loadTracks(withMediaType: .audio) {
             let ar = try await ap.load(.timeRange)
-            let inicio = max(ar.start.seconds - base, 0)
-            if let ct = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
-                try ct.insertTimeRange(ar, of: ap, at: CMTime(seconds: inicio, preferredTimescale: 600))
+            guard let ct = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
+            // Solo las partes que se conservan (sin los silencios quitados).
+            for parte in mapa.partes {
+                let ini = max(base + parte.ini, ar.start.seconds)
+                let fin = min(base + parte.fin, ar.end.seconds)
+                guard fin - ini > 0.001 else { continue }
+                let rango = CMTimeRange(start: CMTime(seconds: ini, preferredTimescale: 48_000),
+                                        end: CMTime(seconds: fin, preferredTimescale: 48_000))
+                try ct.insertTimeRange(rango, of: ap,
+                                       at: CMTime(seconds: parte.salida + (ini - base - parte.ini), preferredTimescale: 48_000))
             }
         }
         guard let exp = AVAssetExportSession(asset: comp, presetName: AVAssetExportPresetPassthrough) else {
             throw NSError(domain: "Burbuja", code: 8)
         }
         try await exp.export(to: destino, as: .mp4)
-        progreso(1)
+        progreso("Listo", 1)
     }
 }

@@ -178,8 +178,18 @@ final class Grabador: NSObject, ObservableObject {
     @Published var fondo = Fondo(rawValue: UserDefaults.standard.integer(forKey: "fondo")) ?? .atardecer {
         didSet { UserDefaults.standard.set(fondo.rawValue, forKey: "fondo") }
     }
+    @Published var subtitulos = UserDefaults.standard.object(forKey: "subtitulos") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(subtitulos, forKey: "subtitulos") }
+    }
+    @Published var quitarSilencios = UserDefaults.standard.object(forKey: "quitarSilencios") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(quitarSilencios, forKey: "quitarSilencios") }
+    }
     /// De 0 a 1 mientras se prepara el vídeo pulido.
     @Published var progresoPulido: Double?
+    @Published var etapaPulido = "Preparando tu vídeo…"
+    /// Vista previa de cada pantalla, para elegir sin adivinar por la resolución.
+    @Published var miniaturas: [CGDirectDisplayID: CGImage] = [:]
+    private var relojMiniaturas: Timer?
 
     let registrador = Registrador()
     private var puliendoEsta = false
@@ -229,9 +239,39 @@ final class Grabador: NSObject, ObservableObject {
     func cargarPantallas() {
         Task {
             guard let c = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else { return }
-            pantallas = c.displays
-            if !c.displays.contains(where: { $0.displayID == pantallaID }) {
-                pantallaID = Burbuja.compartida.pantallaID ?? CGMainDisplayID()
+            pantallas = c.displays.sorted { ($0.frame.minX, $0.frame.minY) < ($1.frame.minX, $1.frame.minY) }
+            actualizarMiniaturas()
+            if relojMiniaturas == nil {
+                let t = Timer(timeInterval: 5, repeats: true) { _ in
+                    MainActor.assumeIsolated { Grabador.compartido.actualizarMiniaturas() }
+                }
+                RunLoop.main.add(t, forMode: .common)
+                relojMiniaturas = t
+            }
+            // Se marca la pantalla donde está la burbuja (o la principal si no hay burbuja).
+            if conCamara, let b = Burbuja.compartida.pantallaID, c.displays.contains(where: { $0.displayID == b }) {
+                pantallaID = b
+            } else if !c.displays.contains(where: { $0.displayID == pantallaID }) {
+                pantallaID = CGMainDisplayID()
+            }
+        }
+    }
+
+    /// Hace una foto pequeña de cada pantalla (solo si hay más de una y no se está grabando).
+    func actualizarMiniaturas() {
+        guard pantallas.count > 1, !ocupado, CGPreflightScreenCaptureAccess(),
+              NSApp.windows.contains(where: { $0.isVisible && !($0 is NSPanel) }) else { return }
+        let lista = pantallas
+        Task {
+            for p in lista {
+                let cfg = SCStreamConfiguration()
+                cfg.width = 360
+                cfg.height = max(Int(360 * Double(p.height) / Double(max(p.width, 1))), 1)
+                cfg.showsCursor = false
+                let filtro = SCContentFilter(display: p, excludingWindows: [])
+                if let img = try? await SCScreenshotManager.captureImage(contentFilter: filtro, configuration: cfg) {
+                    miniaturas[p.displayID] = img
+                }
             }
         }
     }
@@ -441,12 +481,19 @@ final class Grabador: NSObject, ObservableObject {
                 try? datos.write(to: original.deletingPathExtension().appendingPathExtension("json"))
             }
             let destino = urlLibre(carpeta.appendingPathComponent(original.lastPathComponent))
-            let pulidor = Pulidor(pantalla: original, camara: cam, registro: registro,
+            var pulidor = Pulidor(pantalla: original, camara: cam, registro: registro,
                                   fondo: fondo, cursor: ImagenCursor.flecha())
+            pulidor.subtitulos = subtitulos && conMicro
+            pulidor.quitarSilencios = quitarSilencios && conMicro
+            let p = pulidor
+            etapaPulido = "Preparando tu vídeo…"
             do {
                 try await Task.detached(priority: .userInitiated) {
-                    try await pulidor.pulir(a: destino) { p in
-                        Task { @MainActor in Grabador.compartido.progresoPulido = p }
+                    try await p.pulir(a: destino) { etapa, valor in
+                        Task { @MainActor in
+                            Grabador.compartido.etapaPulido = etapa
+                            Grabador.compartido.progresoPulido = valor
+                        }
                     }
                 }.value
                 progresoPulido = nil
@@ -458,6 +505,7 @@ final class Grabador: NSObject, ObservableObject {
                 progresoPulido = nil
                 ocupado = false
                 try? FileManager.default.removeItem(at: destino)
+                try? FileManager.default.removeItem(at: destino.deletingPathExtension().appendingPathExtension("srt"))
                 cargarGrabaciones()
                 avisar("No se pudo pulir el vídeo",
                        "La grabación original está guardada en Películas › Burbuja › Originales.\n\n\(error.localizedDescription)")
@@ -544,7 +592,13 @@ struct Pildora: View {
 struct VistaPrincipal: View {
     @EnvironmentObject var g: Grabador
 
+    /// Lo que ocupan los ajustes si caben todos.
+    private var alturaAjustes: CGFloat {
+        (g.conCamara ? 250 : 200) + (g.pantallas.count > 1 ? 95 : 0) + (g.pulir ? 270 : 115)
+    }
+
     var body: some View {
+        GeometryReader { geo in
         VStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 0) {
                 Form {
@@ -561,12 +615,7 @@ struct VistaPrincipal: View {
                         Toggle(isOn: $g.conMicro) { Label("Mi voz (micrófono)", systemImage: "mic") }
                         Toggle(isOn: $g.conSonidoMac) { Label("Sonido del Mac (vídeos, música…)", systemImage: "speaker.wave.2") }
                         if g.pantallas.count > 1 {
-                            Picker("Pantalla", selection: $g.pantallaID) {
-                                ForEach(g.pantallas, id: \.displayID) { p in
-                                    Text(p.displayID == CGMainDisplayID() ? "Principal (\(p.width)×\(p.height))" : "Otra (\(p.width)×\(p.height))")
-                                        .tag(p.displayID)
-                                }
-                            }
+                            SelectorPantallas()
                         }
                     } footer: {
                         if g.conCamara {
@@ -582,17 +631,24 @@ struct VistaPrincipal: View {
                             Picker("Fondo", selection: $g.fondo) {
                                 ForEach(Fondo.allCases) { f in Text(f.nombre).tag(f) }
                             }
+                            Toggle(isOn: $g.subtitulos) { Label("Subtítulos automáticos", systemImage: "captions.bubble") }
+                                .disabled(!g.conMicro)
+                            Toggle(isOn: $g.quitarSilencios) { Label("Quitar silencios", systemImage: "scissors") }
+                                .disabled(!g.conMicro)
                         }
                     } footer: {
-                        Text(g.pulir
-                             ? "Zoom donde haces clic, cursor más grande y suave, un círculo en cada clic y la pantalla en un marco. El original se guarda en Películas › Burbuja › Originales."
-                             : "El vídeo se guarda tal cual se grabó.")
+                        Text(!g.pulir
+                             ? "El vídeo se guarda tal cual se grabó."
+                             : g.conMicro
+                             ? "Zoom donde haces clic, cursor suave, un círculo en cada clic y la pantalla en un marco. Los subtítulos también se guardan en un archivo .srt. Los silencios solo se quitan si no pasa nada en pantalla. El original queda en Películas › Burbuja › Originales."
+                             : "Zoom donde haces clic, cursor suave, un círculo en cada clic y la pantalla en un marco. Activa el micrófono para subtítulos y quitar silencios. El original queda en Películas › Burbuja › Originales.")
                             .foregroundStyle(.secondary)
                     }
                 }
                 .formStyle(.grouped)
                 .scrollContentBackground(.hidden)
-                .frame(height: (g.conCamara ? 250 : 200) + (g.pulir ? 175 : 115))
+                // Todo el espacio posible para los ajustes, dejando sitio a la lista de grabaciones.
+                .frame(height: min(alturaAjustes, max(260, geo.size.height - 300 - (g.progresoPulido != nil ? 70 : 0))))
 
                 Button { g.empezar() } label: {
                     Label("Empezar a grabar", systemImage: "record.circle")
@@ -614,8 +670,9 @@ struct VistaPrincipal: View {
                     Image(systemName: "wand.and.stars").font(.title3).foregroundStyle(.tint)
                         .symbolEffect(.pulse)
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Preparando tu vídeo… \(Int(p * 100)) %").font(.callout.weight(.medium)).monospacedDigit()
-                        ProgressView(value: p)
+                        Text(p > 0 ? "\(g.etapaPulido) \(Int(p * 100)) %" : g.etapaPulido)
+                            .font(.callout.weight(.medium)).monospacedDigit()
+                        if p > 0 { ProgressView(value: p) } else { ProgressView().progressViewStyle(.linear) }
                     }
                 }
                 .padding(14)
@@ -649,13 +706,64 @@ struct VistaPrincipal: View {
                     .scrollContentBackground(.hidden)
                 }
             }
-            .frame(maxHeight: .infinity)
+            .frame(minHeight: 120, maxHeight: .infinity)
         }
         .padding(16)
-        .frame(minWidth: 460, minHeight: 680)
+        }
+        .frame(minWidth: 460, minHeight: 760)
         .tint(.red)
         .containerBackground(.ultraThinMaterial, for: .window)
         .onAppear { g.preparar() }
+    }
+}
+
+// MARK: - Selector visual de pantallas
+
+struct SelectorPantallas: View {
+    @EnvironmentObject var g: Grabador
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Pantalla")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .bottom, spacing: 12) {
+                    ForEach(Array(g.pantallas.enumerated()), id: \.element.displayID) { i, p in
+                        let elegida = p.displayID == g.pantallaID
+                        let proporcion = CGFloat(p.width) / CGFloat(max(p.height, 1))
+                        Button { g.pantallaID = p.displayID } label: {
+                            VStack(spacing: 4) {
+                                Group {
+                                    if let img = g.miniaturas[p.displayID] {
+                                        Image(decorative: img, scale: 1).resizable().aspectRatio(contentMode: .fill)
+                                    } else {
+                                        Rectangle().fill(.quaternary)
+                                            .overlay { Image(systemName: "display").foregroundStyle(.secondary) }
+                                    }
+                                }
+                                .frame(width: min(54 * proporcion, 140), height: 54)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .strokeBorder(elegida ? Color.red : Color.primary.opacity(0.15), lineWidth: elegida ? 3 : 1)
+                                }
+                                .overlay(alignment: .bottomLeading) {
+                                    if elegida && g.conCamara {
+                                        Image(systemName: "person.crop.circle.fill")
+                                            .font(.caption).foregroundStyle(.white, .red).padding(4)
+                                    }
+                                }
+                                Text(p.displayID == CGMainDisplayID() ? "Principal" : "Pantalla \(i + 1)")
+                                    .font(.caption.weight(elegida ? .semibold : .regular))
+                                    .foregroundStyle(elegida ? .primary : .secondary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .help("\(p.width) × \(p.height)")
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
     }
 }
 
@@ -680,7 +788,7 @@ struct BurbujaApp: App {
         Window("Burbuja", id: "principal") {
             VistaPrincipal().environmentObject(g)
         }
-        .defaultSize(width: 480, height: 780)
+        .defaultSize(width: 500, height: 900)
         .windowResizability(.contentMinSize)
 
         MenuBarExtra(isInserted: Binding(get: { g.grabando }, set: { _ in })) {
