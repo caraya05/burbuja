@@ -14,6 +14,17 @@
   · macOS 26 o posterior · Apple silicon e Intel · Gratis y de código abierto
 </p>
 
+<p align="center">
+  <a href="https://github.com/caraya05/burbuja/releases/latest"><img src="https://img.shields.io/github/v/release/caraya05/burbuja?label=versi%C3%B3n&color=orange" alt="Versión"></a>
+  <a href="https://github.com/caraya05/burbuja/releases"><img src="https://img.shields.io/github/downloads/caraya05/burbuja/total?label=descargas" alt="Descargas"></a>
+  <img src="https://img.shields.io/badge/macOS-26%2B-black?logo=apple" alt="macOS 26 o posterior">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licencia-MIT-blue" alt="Licencia MIT"></a>
+</p>
+
+<p align="center">
+  <img src="docs/demo.gif" width="820" alt="Vídeo grabado con Burbuja: zoom donde haces clic, subtítulos y la cámara en una burbuja">
+</p>
+
 ---
 
 ## Qué hace
@@ -32,6 +43,19 @@
   - Tu cámara va encima, fija y nítida aunque haya zoom. El original se guarda en *Películas › Burbuja › Originales*.
 - Los vídeos se guardan en **MP4** (compatible con todo) en **Películas › Burbuja**, y se muestran al terminar.
 - **Varias pantallas**: las ves en miniatura, en su orden real, y eliges con un clic. Se graba la pantalla donde está la burbuja. Arrástrala a otra, incluso grabando, y la grabación la sigue; o elige la pantalla en la lista y la burbuja se mueve allí.
+
+<p align="center"><sub>Ejemplo hecho con Burbuja, con una pantalla y una cámara de muestra.</sub></p>
+
+<table>
+  <tr>
+    <td><img src="docs/pulido.jpg" alt="Vídeo pulido: la pantalla en un marco con fondo, subtítulos y la cámara en una burbuja"></td>
+    <td><img src="docs/zoom.jpg" alt="El mismo vídeo acercándose a donde se hizo clic"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Marco con fondo, subtítulos y tu cámara</sub></td>
+    <td align="center"><sub>Zoom suave donde haces clic</sub></td>
+  </tr>
+</table>
 
 Alternativa gratuita y privada a Loom y Screen Studio.
 
@@ -58,6 +82,15 @@ La primera vez, macOS te pedirá:
 
 Los vídeos se quedan **en tu Mac**. Sin internet, sin cuentas, sin estadísticas. Se graba con ScreenCaptureKit, el sistema de grabación del propio macOS.
 
+## Preguntas frecuentes
+
+- **¿Por qué macOS dice que no puede comprobar la app?** Porque no está firmada con una cuenta de desarrollador de pago de Apple (cuesta 99 $ al año). El código está aquí, a la vista. Ábrela una vez con «Abrir igualmente» (ver arriba) y no vuelve a preguntar.
+- **¿Cómo la actualizo?** Descarga la versión nueva y reemplaza la app en **Aplicaciones**. Tus datos y ajustes se conservan.
+- **¿Cómo la desinstalo?** Arrástrala a la Papelera, o usa [Barrido](https://github.com/caraya05/barrido) para quitarla junto con sus ajustes.
+- **¿Dónde están mis vídeos?** En *Películas › Burbuja*. El vídeo original, sin pulir, queda en *Películas › Burbuja › Originales*.
+- **¿Puedo grabar sin cámara?** Sí: desactiva la cámara en los ajustes y se graba solo la pantalla.
+- **¿Los subtítulos funcionan en otros idiomas?** Usan el idioma de tu Mac; la primera vez macOS descarga el modelo de ese idioma.
+
 ## Compilar desde el código
 
 ```bash
@@ -70,12 +103,14 @@ open build/Burbuja.app
 
 ## Más apps de la misma familia
 
-| | |
-|---|---|
-| [**Faro**](https://github.com/caraya05/faro) | Recordatorios a pantalla completa que no se te escapan. |
-| [**Barrido**](https://github.com/caraya05/barrido) | Desinstala apps del todo, con los archivos que dejan escondidos. |
-| [**Transforma**](https://github.com/caraya05/transforma) | Convierte fotos, vídeos y audio arrastrando y soltando. |
-| [**Folio**](https://github.com/caraya05/folio) | Une, ordena, firma y comprime PDFs. |
+Todas gratis, de código abierto y sin enviar nada a internet.
+
+| | | |
+|---|---|---|
+| <img src="https://raw.githubusercontent.com/caraya05/faro/main/docs/icono.png" width="40" alt=""> | [**Faro**](https://github.com/caraya05/faro) | Avisos a pantalla completa que no se te escapan. |
+| <img src="https://raw.githubusercontent.com/caraya05/barrido/main/docs/icono.png" width="40" alt=""> | [**Barrido**](https://github.com/caraya05/barrido) | Desinstala apps del todo, con los archivos que dejan escondidos. |
+| <img src="https://raw.githubusercontent.com/caraya05/transforma/main/docs/icono.png" width="40" alt=""> | [**Transforma**](https://github.com/caraya05/transforma) | Convierte fotos, vídeos y audio arrastrando y soltando. |
+| <img src="https://raw.githubusercontent.com/caraya05/folio/main/docs/icono.png" width="40" alt=""> | [**Folio**](https://github.com/caraya05/folio) | Une, ordena, firma y comprime PDFs. |
 
 ## Licencia
 
