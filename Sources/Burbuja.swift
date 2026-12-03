@@ -24,6 +24,8 @@ final class Burbuja {
     private var configurada = false
     private let salidaCamara = AVCaptureMovieFileOutput()
     private let delegadoCamara = DelegadoCamara()
+    /// Una sola cola para encender y apagar la cámara: nunca las dos cosas a la vez ni en el hilo principal.
+    private let colaSesion = DispatchQueue(label: "io.github.caraya05.burbuja.camara", qos: .userInitiated)
 
     private init() {
         ventana = PanelFlotante(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200),
@@ -78,7 +80,7 @@ final class Burbuja {
         cambiarTamano(tamano)
         ventana.orderFrontRegardless()
         let s = sesion
-        DispatchQueue.global(qos: .userInitiated).async { if !s.isRunning { s.startRunning() } }
+        colaSesion.async { if !s.isRunning { s.startRunning() } }
     }
 
     /// Graba la cámara en un archivo aparte (para ponerla encima del vídeo pulido).
@@ -100,7 +102,18 @@ final class Burbuja {
     func ocultar() {
         ventana.orderOut(nil)
         let s = sesion
-        DispatchQueue.global(qos: .utility).async { if s.isRunning { s.stopRunning() } }
+        colaSesion.async { if s.isRunning { s.stopRunning() } }
+    }
+
+    /// Apaga la cámara del todo antes de salir y avisa cuando ha terminado.
+    func apagarParaSalir(_ hecho: @escaping @Sendable () -> Void) {
+        ventana.orderOut(nil)
+        let s = sesion, o = salidaCamara
+        colaSesion.async {
+            if o.isRecording { o.stopRecording() }
+            if s.isRunning { s.stopRunning() }
+            DispatchQueue.main.async(execute: hecho)
+        }
     }
 
     func cambiarTamano(_ t: CGFloat) {
@@ -797,13 +810,47 @@ struct SelectorPantallas: View {
 
 // MARK: - App
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var saliendo = false
+    private var respondido = false
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        MainActor.assumeIsolated { !Grabador.compartido.ocupado }
+        !Grabador.compartido.ocupado
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { true }
-    func applicationWillTerminate(_ notification: Notification) {
-        MainActor.assumeIsolated { Burbuja.compartida.ocultar() }
+
+    /// Antes de salir se apaga la cámara y se espera a que termine. Si se apagaba en segundo plano
+    /// mientras la app ya se estaba cerrando, los dos hilos se esperaban entre sí y había que forzar la salida.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if saliendo { return .terminateLater }
+        let g = Grabador.compartido
+        if g.ocupado {
+            let aviso = NSAlert()
+            aviso.messageText = g.grabando ? "Burbuja está grabando" : "Burbuja está terminando un vídeo"
+            aviso.informativeText = "Si sales ahora, ese vídeo se perderá."
+            aviso.addButton(withTitle: "Seguir")
+            aviso.addButton(withTitle: "Salir igualmente")
+            if aviso.runModal() == .alertFirstButtonReturn { return .terminateCancel }
+        }
+        saliendo = true
+        Burbuja.compartida.apagarParaSalir { [weak self] in
+            MainActor.assumeIsolated { self?.responder() }
+        }
+        // Red de seguridad: si la cámara no termina de apagarse, la app se cierra igual.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.respondido else { return }
+                _exit(0)
+            }
+        }
+        return .terminateLater
+    }
+
+    private func responder() {
+        guard !respondido else { return }
+        respondido = true
+        NSApp.reply(toApplicationShouldTerminate: true)
     }
 }
 

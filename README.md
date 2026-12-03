@@ -29,6 +29,8 @@
 
 ## Qué hace
 
+<img src="docs/ventana.png" width="340" align="right" alt="La ventana de Burbuja: cámara, micrófono, pantallas en miniatura y opciones de pulido">
+
 - Tu **cámara en una burbuja redonda** que flota sobre todo y que arrastras a la esquina que quieras, en tres tamaños.
 - Graba **tu voz** (micrófono) y, si quieres, el **sonido del Mac**: vídeos, música, llamadas.
 - Cuenta atrás **3-2-1** y una pastilla flotante con el tiempo y el botón **Detener**. La pastilla y la ventana de Burbuja **no salen en el vídeo**; la burbuja sí.
