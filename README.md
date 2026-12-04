@@ -34,7 +34,9 @@
 - Tu **cámara en una burbuja redonda** que flota sobre todo y que arrastras a la esquina que quieras, en tres tamaños.
 - Graba **tu voz** (micrófono) y, si quieres, el **sonido del Mac**: vídeos, música, llamadas.
 - Cuenta atrás **3-2-1** y una pastilla flotante con el tiempo y el botón **Detener**. La pastilla y la ventana de Burbuja **no salen en el vídeo**; la burbuja sí.
-- También puedes detener desde el icono rojo de la barra de menús.
+- **Pausa** cuando quieras y sigue después: lo grabado en pausa no sale en el vídeo.
+- **Atajos desde cualquier app**: **⌥⇧⌘R** empieza y detiene la grabación; **⌥⇧⌘P** la pausa y la sigue. También puedes pausar y detener desde el icono rojo de la barra de menús.
+- **Recorta el principio y el final** al terminar, con vista previa (el mismo recortador de QuickTime). También desde las tijeras ✂︎ de cada grabación. Si el vídeo tiene subtítulos, el `.srt` se ajusta solo.
 - **Pulido automático al terminar**, sin editar nada. Cada efecto se activa por separado, para usar solo lo que necesite cada vídeo:
   - **Zoom donde haces clic**: se acerca suavemente a esa zona y se aleja cuando dejas de hacer clic.
   - **Cursor más grande y suave**, que se esconde si no lo mueves.
@@ -124,6 +126,6 @@ Todas gratis, de código abierto y sin enviar nada a internet.
 <details>
 <summary><b>English</b></summary>
 
-**Burbuja** records your Mac screen with your camera in a draggable round bubble, plus your microphone and optionally system audio. A 3-2-1 countdown and a floating stop pill (excluded from the recording) make it Loom-like. When you stop, it automatically polishes the video Screen Studio-style: smooth zoom where you click, a larger smoothed cursor, click ripples, on-device automatic subtitles (burned in + .srt), silence removal, and the screen framed on a gradient background with your camera on top. Everything stays on your Mac as MP4 in *Movies › Burbuja*. Built on ScreenCaptureKit. macOS 26+, universal. [Download](https://github.com/caraya05/burbuja/releases/latest/download/Burbuja.zip). MIT license.
+**Burbuja** records your Mac screen with your camera in a draggable round bubble, plus your microphone and optionally system audio. A 3-2-1 countdown and a floating pill with pause and stop (excluded from the recording) make it Loom-like; global shortcuts ⌥⇧⌘R (start/stop) and ⌥⇧⌘P (pause/resume) work from any app, and a QuickTime-style trimmer lets you cut the start and end afterwards. When you stop, it automatically polishes the video Screen Studio-style: smooth zoom where you click, a larger smoothed cursor, click ripples, on-device automatic subtitles (burned in + .srt), silence removal, and the screen framed on a gradient background with your camera on top. Everything stays on your Mac as MP4 in *Movies › Burbuja*. Built on ScreenCaptureKit. macOS 26+, universal. [Download](https://github.com/caraya05/burbuja/releases/latest/download/Burbuja.zip). MIT license.
 
 </details>

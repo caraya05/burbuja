@@ -54,6 +54,9 @@ final class Registrador {
         }
     }
 
+    /// Momento (CACurrentMediaTime) en que empezó el vídeo de la pantalla.
+    var inicioVideo: Double? { inicio }
+
     /// El momento exacto en que empieza el vídeo de la pantalla.
     func marcarInicio(forzar: Bool) {
         if forzar || inicio == nil { inicio = CACurrentMediaTime() }
@@ -372,6 +375,8 @@ struct Pulidor: @unchecked Sendable {
     let cursor: ImagenCursor
     var subtitulos = false
     var quitarSilencios = false
+    /// Tramos que no salen en el vídeo final (las pausas), en segundos desde el inicio de la grabación.
+    var cortesFijos: [(ini: Double, fin: Double)] = []
     var conZoom = true        // acercarse donde haces clic
     var conCursor = true      // cursor dibujado: más grande y suave
     var conClics = true       // círculo en cada clic
@@ -466,7 +471,7 @@ struct Pulidor: @unchecked Sendable {
         let burbujas = registro.burbuja
 
         // Silencios y subtítulos (si algo falla aquí, el vídeo se pule igual, sin eso).
-        var mapa = MapaTiempo(duracion: duracion, cortes: [])
+        var mapa = MapaTiempo(duracion: duracion, cortes: cortesFijos)
         var subs: [Subtitulo] = []
         if subtitulos || quitarSilencios {
             let audio = destino.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).m4a")
@@ -477,7 +482,7 @@ struct Pulidor: @unchecked Sendable {
                     progreso("Buscando silencios…", 0)
                     let act = (try? Voz.actividad(de: asset, pista: pista, base: base, duracion: duracion)) ?? []
                     let cortes = Voz.cortes(niveles: niveles, actividad: act, clics: registro.clics.map(\.t), duracion: duracion)
-                    mapa = MapaTiempo(duracion: duracion, cortes: cortes)
+                    mapa = MapaTiempo(duracion: duracion, cortes: cortes + cortesFijos)
                 }
                 if subtitulos {
                     progreso("Escribiendo subtítulos…", 0)

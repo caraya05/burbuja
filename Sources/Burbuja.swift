@@ -218,6 +218,17 @@ final class Grabador: NSObject, ObservableObject {
     @Published var etapaPulido = "Preparando tu vídeo…"
     /// Vista previa de cada pantalla, para elegir sin adivinar por la resolución.
     @Published var miniaturas: [CGDirectDisplayID: CGImage] = [:]
+    @Published var enPausa = false
+    @Published var porRecortar: PorRecortar?
+    @Published var recortarAlTerminar = UserDefaults.standard.object(forKey: "recortarAlTerminar") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(recortarAlTerminar, forKey: "recortarAlTerminar") }
+    }
+    @Published var conAtajos = UserDefaults.standard.object(forKey: "atajos") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(conAtajos, forKey: "atajos"); Atajos.compartido.activar(conAtajos) }
+    }
+    /// Pausas de la grabación (CACurrentMediaTime). Se graba todo y al final se quitan.
+    var pausas: [(ini: Double, fin: Double?)] = []
+    var inicioMedia: Double = 0
     private var relojMiniaturas: Timer?
 
     let registrador = Registrador()
@@ -229,7 +240,7 @@ final class Grabador: NSObject, ObservableObject {
     private var archivo: URL?
     private var ventanasOcultas: [NSWindow] = []
     private lazy var pildora: PanelFlotante = {
-        let p = PanelFlotante(contentRect: NSRect(x: 0, y: 0, width: 260, height: 56),
+        let p = PanelFlotante(contentRect: NSRect(x: 0, y: 0, width: 320, height: 56),
                               styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isReleasedWhenClosed = false
         p.level = .statusBar
@@ -256,6 +267,7 @@ final class Grabador: NSObject, ObservableObject {
     }
 
     func preparar() {
+        Atajos.compartido.activar(conAtajos)
         cargarGrabaciones()
         actualizarBurbuja()
         cargarPantallas()
@@ -461,6 +473,9 @@ final class Grabador: NSObject, ObservableObject {
         salida = out
         archivo = destino
         inicio = Date()
+        inicioMedia = CACurrentMediaTime()
+        pausas = []
+        enPausa = false
         grabando = true
     }
 
@@ -481,15 +496,26 @@ final class Grabador: NSObject, ObservableObject {
         devolverVentanas()
         let original = archivo
         archivo = nil
+        let cortes = tramosEnPausa()
 
         guard puliendoEsta else {
-            ocupado = false
-            cargarGrabaciones()
             if let error {
+                ocupado = false
+                cargarGrabaciones()
                 avisar("La grabación se detuvo", error.localizedDescription)
             } else if let original {
-                NSSound(named: "Glass")?.play()
-                mostrarEnFinder([original])
+                Task {
+                    if !cortes.isEmpty {
+                        do { try await Grabador.quitarTramos(original, cortes) }
+                        catch { avisar("No se pudieron quitar las pausas", error.localizedDescription) }
+                    }
+                    ocupado = false
+                    cargarGrabaciones()
+                    NSSound(named: "Glass")?.play()
+                    videoListo(original)
+                }
+            } else {
+                ocupado = false
             }
             return
         }
@@ -518,6 +544,7 @@ final class Grabador: NSObject, ObservableObject {
             pulidor.conCursor = cursorSuave
             pulidor.conClics = efectoClic
             pulidor.conMarco = marco
+            pulidor.cortesFijos = cortes
             let p = pulidor
             etapaPulido = "Preparando tu vídeo…"
             do {
@@ -533,7 +560,7 @@ final class Grabador: NSObject, ObservableObject {
                 ocupado = false
                 cargarGrabaciones()
                 NSSound(named: "Glass")?.play()
-                mostrarEnFinder([destino])
+                videoListo(destino)
             } catch {
                 progresoPulido = nil
                 ocupado = false
@@ -562,7 +589,7 @@ final class Grabador: NSObject, ObservableObject {
     private func moverPildora() {
         let pantalla = NSScreen.screens.first(where: { $0.numeroDePantalla == pantallaID }) ?? NSScreen.main
         if let p = pantalla?.visibleFrame {
-            pildora.setFrameOrigin(NSPoint(x: p.midX - 130, y: p.maxY - 72))
+            pildora.setFrameOrigin(NSPoint(x: p.midX - 160, y: p.maxY - 72))
         }
     }
 
@@ -597,27 +624,33 @@ struct Pildora: View {
                     .contentTransition(.numericText())
                     .frame(maxWidth: .infinity)
             } else {
-                Circle().fill(.red).frame(width: 12, height: 12)
-                    .symbolEffect(.pulse)
+                Circle().fill(g.enPausa ? .yellow : .red).frame(width: 12, height: 12)
+                    .symbolEffect(.pulse, isActive: !g.enPausa)
                     .opacity(g.grabando ? 1 : 0.3)
                 TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                    Text(tiempo(desde: g.inicio, ahora: ctx.date))
+                    Text(g.enPausa ? "En pausa" : tiempo(g.segundosGrabados(ctx.date)))
                         .font(.system(size: 18, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                 }
                 Spacer()
+                Button { g.alternarPausa() } label: {
+                    Image(systemName: g.enPausa ? "play.fill" : "pause.fill").frame(width: 16)
+                }
+                .buttonStyle(.glass)
+                .help(g.enPausa ? "Seguir grabando (⌥⇧⌘P)" : "Pausar (⌥⇧⌘P)")
+                .disabled(!g.grabando)
                 Button { g.detener() } label: { Label("Detener", systemImage: "stop.fill") }
                     .buttonStyle(.glassProminent)
                     .tint(.red)
+                    .help("Detener (⌥⇧⌘R)")
             }
         }
         .padding(.horizontal, 16)
-        .frame(width: 260, height: 56)
+        .frame(width: 320, height: 56)
         .glassEffect(.regular, in: Capsule())
     }
 
-    private func tiempo(desde: Date?, ahora: Date) -> String {
-        let s = Int(ahora.timeIntervalSince(desde ?? ahora))
+    private func tiempo(_ s: Int) -> String {
         return String(format: "%02d:%02d", s / 60, s % 60)
     }
 }
@@ -627,7 +660,7 @@ struct VistaPrincipal: View {
 
     /// Lo que ocupan los ajustes si caben todos.
     private var alturaAjustes: CGFloat {
-        (g.conCamara ? 250 : 200) + (g.pantallas.count > 1 ? 95 : 0) + (g.pulir ? 115 + 44 * (6 + (g.marco ? 1 : 0)) : 115)
+        (g.conCamara ? 250 : 200) + (g.pantallas.count > 1 ? 95 : 0) + (g.pulir ? 115 + 44 * (6 + (g.marco ? 1 : 0)) : 115) + 150
     }
 
     var body: some View {
@@ -685,6 +718,13 @@ struct VistaPrincipal: View {
                                + " El original queda en Películas › Burbuja › Originales.")
                             .foregroundStyle(.secondary)
                     }
+                    Section {
+                        Toggle(isOn: $g.recortarAlTerminar) { Label("Recortar el principio y el final al terminar", systemImage: "timeline.selection") }
+                        Toggle(isOn: $g.conAtajos) { Label("Atajos de teclado desde cualquier app", systemImage: "command") }
+                    } footer: {
+                        Text(g.conAtajos ? "⌥⇧⌘R empieza y detiene la grabación; ⌥⇧⌘P la pausa y la sigue. Lo grabado en pausa no sale en el vídeo." : "Lo grabado en pausa no sale en el vídeo.")
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .formStyle(.grouped)
                 .scrollContentBackground(.hidden)
@@ -738,6 +778,9 @@ struct VistaPrincipal: View {
                             Text(u.deletingPathExtension().lastPathComponent).lineLimit(1)
                             Spacer()
                             Text(tamanoTexto(tamanoDe(u))).foregroundStyle(.secondary).monospacedDigit()
+                            Button { g.porRecortar = PorRecortar(url: u, alTerminar: false) } label: { Image(systemName: "scissors") }
+                                .buttonStyle(.borderless).help("Recortar el principio y el final")
+                                .disabled(g.ocupado)
                             Button { NSWorkspace.shared.open(u) } label: { Image(systemName: "play.circle.fill") }
                                 .buttonStyle(.borderless).help("Ver")
                             Button { mostrarEnFinder([u]) } label: { Image(systemName: "magnifyingglass") }
@@ -751,10 +794,11 @@ struct VistaPrincipal: View {
         }
         .padding(16)
         }
-        .frame(minWidth: 460, minHeight: 760)
+        .frame(minWidth: 460, minHeight: 800)
         .tint(.red)
         .containerBackground(.ultraThinMaterial, for: .window)
         .onAppear { g.preparar() }
+        .sheet(item: $g.porRecortar) { p in HojaRecorte(p: p).environmentObject(g) }
     }
 }
 
@@ -867,6 +911,7 @@ struct BurbujaApp: App {
         .windowResizability(.contentMinSize)
 
         MenuBarExtra(isInserted: Binding(get: { g.grabando }, set: { _ in })) {
+            Button(g.enPausa ? "Seguir grabando" : "Pausar") { g.alternarPausa() }
             Button("Detener grabación") { g.detener() }
         } label: {
             Image(systemName: "record.circle.fill")
