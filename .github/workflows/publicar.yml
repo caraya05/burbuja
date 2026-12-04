@@ -1,0 +1,62 @@
+# Cada vez que se suben cambios a main:
+#  1. Compila la app en un Mac de GitHub (si no compila, avisa).
+#  2. Si la versión de Info.plist todavía no está publicada, crea la versión
+#     (etiqueta vX.Y.Z) con el .zip listo para descargar. Las notas salen del
+#     mensaje del último commit.
+name: Compilar y publicar
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Sources/**"
+      - "Recursos/**"
+      - "Info.plist"
+      - "compilar.sh"
+      - "icono.conf"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publicar
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    runs-on: macos-26
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Leer la versión
+        id: v
+        run: |
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)
+          nombre=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' Info.plist)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "nombre=$nombre" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "nueva=false" >> "$GITHUB_OUTPUT"
+            echo "La versión $version ya está publicada: solo se comprueba que compila."
+          else
+            echo "nueva=true" >> "$GITHUB_OUTPUT"
+            echo "Versión nueva: $version"
+          fi
+
+      - name: Compilar
+        run: ./compilar.sh --zip
+
+      - name: Publicar la versión
+        if: steps.v.outputs.nueva == 'true'
+        run: |
+          cuerpo=$(git log -1 --format=%b)
+          [ -n "$cuerpo" ] || cuerpo=$(git log -1 --format=%s)
+          printf '## Novedades\n%s\n' "$cuerpo" > notas.md
+          gh release create "v${{ steps.v.outputs.version }}" build/*.zip \
+            --title "${{ steps.v.outputs.nombre }} ${{ steps.v.outputs.version }}" \
+            --notes-file notas.md

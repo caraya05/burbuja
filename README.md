@@ -105,6 +105,8 @@ cd burbuja
 open build/Burbuja.app
 ```
 
+Al subir cambios a `main`, GitHub compila la app y, si la versión de `Info.plist` es nueva, publica esa versión con el `.zip` listo para descargar ([`publicar.yml`](.github/workflows/publicar.yml)). Si activas el hook con `git config core.hooksPath .githooks`, cada `git push` además la compila e instala en `/Applications`.
+
 ## Más apps de la misma familia
 
 Todas gratis, de código abierto y sin enviar nada a internet.

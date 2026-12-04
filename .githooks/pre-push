@@ -1,0 +1,41 @@
+#!/bin/bash
+# Antes de subir cambios: compila la app y la instala en /Applications.
+# Si no compila, no se sube nada. Se activa una vez por copia con:
+#   git config core.hooksPath .githooks
+# Para saltarlo en un push concreto:  SIN_INSTALAR=1 git push
+set -euo pipefail
+[ -z "${SIN_INSTALAR:-}" ] || exit 0
+cd "$(git rev-parse --show-toplevel)"
+
+# ¿Cambia algo de la app? (código, recursos, Info.plist, compilar.sh o icono)
+cambia=0
+cero=0000000000000000000000000000000000000000
+while read -r _ local_sha _ remoto_sha; do
+  [ "$local_sha" = "$cero" ] && continue
+  if [ "$remoto_sha" = "$cero" ] || ! git cat-file -e "$remoto_sha" 2>/dev/null; then
+    cambia=1
+  elif ! git diff --quiet "$remoto_sha" "$local_sha" -- Sources Recursos Info.plist compilar.sh icono.conf; then
+    cambia=1
+  fi
+done
+[ "$cambia" = 1 ] || exit 0
+
+app=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' Info.plist)
+id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Info.plist)
+echo "▸ Compilando $app…"
+if ! salida=$(./compilar.sh 2>&1); then
+  echo "$salida" | tail -30
+  echo "✗ $app no compila: no se sube nada."
+  exit 1
+fi
+
+abierta=0
+if pgrep -xq "$app"; then
+  abierta=1
+  osascript -e "tell application id \"$id\" to quit" >/dev/null 2>&1 || true
+  for _ in $(seq 50); do pgrep -xq "$app" || break; sleep 0.1; done
+fi
+rm -rf "/Applications/$app.app"
+ditto "build/$app.app" "/Applications/$app.app"
+[ "$abierta" = 0 ] || open "/Applications/$app.app"
+echo "▸ $app instalada en /Applications"
