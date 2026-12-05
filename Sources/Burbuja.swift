@@ -799,6 +799,11 @@ struct VistaPrincipal: View {
         .containerBackground(.ultraThinMaterial, for: .window)
         .onAppear { g.preparar() }
         .sheet(item: $g.porRecortar) { p in HojaRecorte(p: p).environmentObject(g) }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                BotonMarcaDesarrollador()
+            }
+        }
     }
 }
 

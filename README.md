@@ -119,6 +119,18 @@ Todas gratis, de código abierto y sin enviar nada a internet.
 | <img src="https://raw.githubusercontent.com/caraya05/folio/main/docs/icono.png" width="40" alt=""> | [**Folio**](https://github.com/caraya05/folio) | Une, ordena, firma y comprime PDFs. |
 | <img src="https://raw.githubusercontent.com/caraya05/pulso/main/docs/icono.png" width="40" alt=""> | [**Pulso**](https://github.com/caraya05/pulso) | CPU, memoria y red en la barra de menús, y qué app frena tu Mac. |
 
+## Desarrollador
+
+<table>
+  <tr>
+    <td><img src="docs/desarrollador.png" width="72" alt="caraya05"></td>
+    <td>
+      <b>Creado por <a href="https://github.com/caraya05">caraya05</a></b><br>
+      Apps nativas para Mac, gratuitas, de código abierto y sin rastreo.
+    </td>
+  </tr>
+</table>
+
 ## Licencia
 
 [MIT](LICENSE).
