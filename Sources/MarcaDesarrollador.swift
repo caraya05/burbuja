@@ -1,49 +1,60 @@
 import AppKit
 import SwiftUI
 
-/// Estado del popover sin depender de la macro @State (compatible con compilación directa via swiftc).
-private final class EstadoMarca: ObservableObject {
-    @Published var abierto = false
+/// Ventana «Acerca de» con la información de la app y la marca personal del desarrollador.
+@MainActor
+final class AcercaDe {
+    static let compartido = AcercaDe()
+    private var ventana: NSWindow?
+
+    private init() {}
+
+    func mostrar() {
+        if let v = ventana {
+            v.center()
+            v.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let nombre = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+            ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String
+            ?? "App"
+        let hosting = NSHostingController(rootView: VistaAcercaDe())
+        hosting.sizingOptions = .preferredContentSize
+        let v = NSWindow(contentViewController: hosting)
+        v.title = "Acerca de \(nombre)"
+        v.styleMask = [.titled, .closable]
+        v.isReleasedWhenClosed = false
+        v.titlebarAppearsTransparent = true
+        v.center()
+        v.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        ventana = v
+    }
 }
 
-/// Icono con la marca personal del desarrollador; al pulsarlo abre una tarjeta informativa.
-struct BotonMarcaDesarrollador: View {
-    var tamano: CGFloat = 22
-    @StateObject private var estado = EstadoMarca()
+/// Reemplaza el elemento estándar «Acerca de…» del menú de la app en macOS.
+struct ComandosAcercaDe: Commands {
+    private var nombre: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+            ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String
+            ?? "App"
+    }
 
-    private static let imagen: NSImage? = {
-        guard let url = Bundle.main.url(forResource: "desarrollador", withExtension: "png") else { return nil }
-        return NSImage(contentsOf: url)
-    }()
-
-    var body: some View {
-        Button {
-            estado.abierto.toggle()
-        } label: {
-            if let img = Self.imagen {
-                Image(nsImage: img)
-                    .resizable()
-                    .interpolation(.high)
-                    .antialiased(true)
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: tamano, height: tamano)
-                    .padding(.horizontal, 3)
-            } else {
-                Image(systemName: "person.crop.circle.fill")
-                    .font(.system(size: tamano * 0.85))
-                    .foregroundStyle(.secondary)
+    var body: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button("Acerca de \(nombre)") {
+                AcercaDe.compartido.mostrar()
             }
-        }
-        .buttonStyle(.borderless)
-        .help("Sobre el desarrollador")
-        .popover(isPresented: $estado.abierto, arrowEdge: .bottom) {
-            TarjetaDesarrollador(imagen: Self.imagen)
         }
     }
 }
 
-private struct TarjetaDesarrollador: View {
-    let imagen: NSImage?
+struct VistaAcercaDe: View {
+    private static let avatar: NSImage? = {
+        guard let url = Bundle.main.url(forResource: "desarrollador", withExtension: "png") else { return nil }
+        return NSImage(contentsOf: url)
+    }()
 
     private var nombreApp: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
@@ -61,62 +72,75 @@ private struct TarjetaDesarrollador: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            if let img = imagen {
-                Image(nsImage: img)
-                    .resizable()
-                    .interpolation(.high)
-                    .antialiased(true)
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: 78, height: 78)
-                    .padding(6)
-                    .background(Color.blue.opacity(0.12), in: Circle())
-                    .overlay(Circle().strokeBorder(Color.blue.opacity(0.35), lineWidth: 1.5))
-            }
-
-            VStack(spacing: 3) {
+        VStack(spacing: 14) {
+            // Información de la app
+            VStack(spacing: 6) {
+                if let icono = NSApp.applicationIconImage {
+                    Image(nsImage: icono)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 64, height: 64)
+                }
                 Text(nombreApp)
-                    .font(.headline)
-                Text("Versión \(versionApp) · Hecho por caraya05")
+                    .font(.title2.weight(.bold))
+                Text("Versión \(versionApp)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
-            Text("Apps nativas para Mac, gratuitas, de código abierto y sin rastreo.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+            Divider()
 
-            HStack(spacing: 8) {
-                Button {
-                    if let url = URL(string: "https://github.com/caraya05") {
-                        NSWorkspace.shared.open(url)
-                    }
-                } label: {
-                    Label("GitHub", systemImage: "person.crop.circle")
-                        .frame(maxWidth: .infinity)
+            // Marca personal del desarrollador
+            VStack(spacing: 10) {
+                if let img = Self.avatar {
+                    Image(nsImage: img)
+                        .resizable()
+                        .interpolation(.high)
+                        .antialiased(true)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 92, height: 92)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
 
-                Button {
-                    if let url = URL(string: "https://github.com/caraya05/\(slugRepo)") {
-                        NSWorkspace.shared.open(url)
-                    }
-                } label: {
-                    Label("Código", systemImage: "chevron.left.forwardslash.chevron.right")
-                        .frame(maxWidth: .infinity)
+                VStack(spacing: 3) {
+                    Text("Desarrollado por caraya05")
+                        .font(.subheadline.weight(.semibold))
+                    Text("Apps nativas para Mac, gratuitas, de código abierto y sin rastreo.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+
+                HStack(spacing: 8) {
+                    Button {
+                        if let url = URL(string: "https://github.com/caraya05") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    } label: {
+                        Label("GitHub", systemImage: "person.crop.circle")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button {
+                        if let url = URL(string: "https://github.com/caraya05/\(slugRepo)") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    } label: {
+                        Label("Código fuente", systemImage: "chevron.left.forwardslash.chevron.right")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
             }
 
             Text("© 2026 caraya05 · Licencia MIT")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
         }
-        .padding(16)
-        .frame(width: 248)
+        .padding(22)
+        .frame(width: 300)
     }
 }

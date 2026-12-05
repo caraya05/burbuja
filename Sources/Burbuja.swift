@@ -799,11 +799,6 @@ struct VistaPrincipal: View {
         .containerBackground(.ultraThinMaterial, for: .window)
         .onAppear { g.preparar() }
         .sheet(item: $g.porRecortar) { p in HojaRecorte(p: p).environmentObject(g) }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                BotonMarcaDesarrollador()
-            }
-        }
     }
 }
 
@@ -914,6 +909,7 @@ struct BurbujaApp: App {
         }
         .defaultSize(width: 500, height: 900)
         .windowResizability(.contentMinSize)
+        .commands { ComandosAcercaDe() }
 
         MenuBarExtra(isInserted: Binding(get: { g.grabando }, set: { _ in })) {
             Button(g.enPausa ? "Seguir grabando" : "Pausar") { g.alternarPausa() }
