@@ -6,9 +6,9 @@ private final class EstadoMarca: ObservableObject {
     @Published var abierto = false
 }
 
-/// Avatar circular con la marca personal del desarrollador; al pulsarlo abre una tarjeta informativa.
+/// Icono con la marca personal del desarrollador; al pulsarlo abre una tarjeta informativa.
 struct BotonMarcaDesarrollador: View {
-    var tamano: CGFloat = 24
+    var tamano: CGFloat = 22
     @StateObject private var estado = EstadoMarca()
 
     private static let imagen: NSImage? = {
@@ -20,28 +20,24 @@ struct BotonMarcaDesarrollador: View {
         Button {
             estado.abierto.toggle()
         } label: {
-            avatar(lado: tamano)
+            if let img = Self.imagen {
+                Image(nsImage: img)
+                    .resizable()
+                    .interpolation(.high)
+                    .antialiased(true)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: tamano, height: tamano)
+                    .padding(.horizontal, 3)
+            } else {
+                Image(systemName: "person.crop.circle.fill")
+                    .font(.system(size: tamano * 0.85))
+                    .foregroundStyle(.secondary)
+            }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.borderless)
         .help("Sobre el desarrollador")
         .popover(isPresented: $estado.abierto, arrowEdge: .bottom) {
             TarjetaDesarrollador(imagen: Self.imagen)
-        }
-    }
-
-    @ViewBuilder
-    private func avatar(lado: CGFloat) -> some View {
-        if let img = Self.imagen {
-            Image(nsImage: img)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-                .frame(width: lado, height: lado)
-                .clipShape(Circle())
-                .overlay(Circle().strokeBorder(Color.primary.opacity(0.18), lineWidth: 1))
-        } else {
-            Image(systemName: "person.crop.circle.fill")
-                .font(.system(size: lado * 0.85))
-                .foregroundStyle(.secondary)
         }
     }
 }
@@ -69,11 +65,13 @@ private struct TarjetaDesarrollador: View {
             if let img = imagen {
                 Image(nsImage: img)
                     .resizable()
-                    .aspectRatio(contentMode: .fill)
+                    .interpolation(.high)
+                    .antialiased(true)
+                    .aspectRatio(contentMode: .fit)
                     .frame(width: 78, height: 78)
-                    .clipShape(Circle())
-                    .overlay(Circle().strokeBorder(Color.blue.opacity(0.45), lineWidth: 2))
-                    .shadow(color: .black.opacity(0.14), radius: 6, y: 2)
+                    .padding(6)
+                    .background(Color.blue.opacity(0.12), in: Circle())
+                    .overlay(Circle().strokeBorder(Color.blue.opacity(0.35), lineWidth: 1.5))
             }
 
             VStack(spacing: 3) {
